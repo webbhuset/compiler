@@ -163,7 +163,7 @@ nodeDeps node =
     Opt.Link global             -> Set.singleton global
     Opt.Cycle _ _ _ deps        -> deps
     Opt.Manager _               -> Set.empty
-    Opt.Kernel _ deps           -> deps
+    Opt.Kernel _ _ deps         -> deps
     Opt.PortIncoming _ deps     -> deps
     Opt.PortOutgoing _ deps     -> deps
     Opt.PortTask _ _ deps       -> deps

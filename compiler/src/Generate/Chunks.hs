@@ -286,7 +286,7 @@ staysInMain :: Maybe Opt.Node -> Bool
 staysInMain maybeNode =
   case maybeNode of
     Just (Opt.Manager _) -> True
-    Just (Opt.Kernel _ _) -> True
+    Just (Opt.Kernel _ _ _) -> True
     _ -> False
 
 
@@ -410,7 +410,7 @@ nodeDeps (Opt.Global home _) node =
     Opt.Link global             -> Set.singleton global
     Opt.Cycle _ _ _ deps        -> deps
     Opt.Manager effectsType     -> managerDeps home effectsType
-    Opt.Kernel _ deps           -> deps
+    Opt.Kernel _ _ deps         -> deps
     Opt.PortIncoming _ deps     -> deps
     Opt.PortOutgoing _ deps     -> deps
     Opt.PortTask _ _ deps       -> deps

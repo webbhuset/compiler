@@ -26,6 +26,7 @@ import qualified AST.Prim.Module as Module
 import qualified AST.Prim.Name as N
 import qualified Elm.ModuleName as ModuleName
 import qualified Elm.Package as Pkg
+import qualified Generate.JavaScript.Builder as JS
 
 
 
@@ -262,12 +263,14 @@ functionStart previousText text =
         else rhs
 
 
--- `var NAME = `, and what comes after it
+-- `var NAME = `, and what comes after it, without the annotation that
+-- marks an F2..F9 wrapper as droppable
 variable :: BS.ByteString -> Maybe (String, BS.ByteString)
 variable text =
   do  rest <- BS.stripPrefix "var " text
       let (identifier, afterIdentifier) = BSC.break (== ' ') rest
-      rhs <- BS.stripPrefix " = " afterIdentifier
+      annotatedRhs <- BS.stripPrefix " = " afterIdentifier
+      let rhs = maybe annotatedRhs id (BS.stripPrefix JS.pureAnnotation annotatedRhs)
       let name = BSC.unpack (snd (BSC.breakEnd (== '$') identifier))
       if BSC.elem '$' identifier && not (null name) then Just (name, rhs) else Nothing
 

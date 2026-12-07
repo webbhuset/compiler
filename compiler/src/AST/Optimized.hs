@@ -175,7 +175,7 @@ data Node
   | Link Global
   | Cycle [N.Name] [(N.Name, Expr)] [Def] (Set.Set Global)
   | Manager EffectsType
-  | Kernel [K.Chunk] (Set.Set Global)
+  | Kernel [K.Chunk] K.Callables (Set.Set Global)
   | PortIncoming Expr (Set.Set Global)
   | PortOutgoing Expr (Set.Set Global)
   | PortTask Expr Expr (Set.Set Global)
@@ -214,7 +214,7 @@ addKernel :: Module.Kernel -> [K.Chunk] -> GlobalGraph -> GlobalGraph
 addKernel kname chunks (GlobalGraph nodes fields) =
   let
     global = toKernelGlobal kname
-    node = Kernel chunks (foldr addKernelDep Set.empty chunks)
+    node = Kernel chunks (K.callables chunks) (foldr addKernelDep Set.empty chunks)
   in
   GlobalGraph
     { _g_nodes = Map.insert global node nodes
@@ -491,7 +491,7 @@ eNode node =
       Link g                -> E.u8#  5#Word8 <> eGlobal g
       Cycle n v f d         -> E.u8#  6#Word8 <> E.list32 N.encode n <> E.list32 (\(x,e) -> N.encode x <> eExpr e) v <> E.list32 eDef f <> E.set32 eGlobal d
       Manager t             -> E.u8#  7#Word8 <> eEffectsType t
-      Kernel cs d           -> E.u8#  8#Word8 <> E.list32 K.eChunk cs <> E.set32 eGlobal d
+      Kernel cs c d         -> E.u8#  8#Word8 <> E.list32 K.eChunk cs <> K.eCallables c <> E.set32 eGlobal d
       PortIncoming e d      -> E.u8#  9#Word8 <> eExpr e <> E.set32 eGlobal d
       PortOutgoing e d      -> E.u8# 10#Word8 <> eExpr e <> E.set32 eGlobal d
       PortTask e1 e2 d      -> E.u8# 11#Word8 <> eExpr e1 <> eExpr e2 <> E.set32 eGlobal d
@@ -510,7 +510,7 @@ dNode =
         5  -> liftM  Link dGlobal
         6  -> liftM4 Cycle (D.list32 N.decode) (D.list32 (liftM2 (,) N.decode dExpr)) (D.list32 dDef) (D.set32 dGlobal)
         7  -> liftM  Manager dEffectsType
-        8  -> liftM2 Kernel (D.list32 K.dChunk) (D.set32 dGlobal)
+        8  -> liftM3 Kernel (D.list32 K.dChunk) K.dCallables (D.set32 dGlobal)
         9  -> liftM2 PortIncoming dExpr (D.set32 dGlobal)
         10 -> liftM2 PortOutgoing dExpr (D.set32 dGlobal)
         11 -> liftM3 PortTask dExpr dExpr (D.set32 dGlobal)

@@ -285,7 +285,7 @@ generateCtor mode (Opt.Global home name) index arity =
     argNames =
       Index.indexedMap (\i _ -> JsName.fromIndex i) [1 .. arity]
   in
-  generateFunction argNames $ JsExpr $
+  generateFunctionWith JS.PureCall argNames $ JsExpr $
     ctorObject (ctorTag mode home name index) (map JS.Ref argNames)
 
 
@@ -330,7 +330,7 @@ generateTagCtor (Opt.Global home name) arity =
     argNames =
       Index.indexedMap (\i _ -> JsName.fromIndex i) [1 .. arity]
   in
-  generateFunction argNames $ JsExpr $
+  generateFunctionWith JS.PureCall argNames $ JsExpr $
     ctorObject (JS.String (tagNameToBuilder home name)) (map JS.Ref argNames)
 
 
@@ -410,11 +410,18 @@ regionToJsExpr (A.Region start end) =
 
 
 generateFunction :: [JsName.Name] -> Code -> Code
-generateFunction args body =
+generateFunction =
+  generateFunctionWith JS.Call
+
+
+-- With JS.PureCall, the F2..F9 wrapper is marked as a call a minifier may
+-- drop when nothing uses its result; see generateTopLevelFunction.
+generateFunctionWith :: (JS.Expr -> [JS.Expr] -> JS.Expr) -> [JsName.Name] -> Code -> Code
+generateFunctionWith call args body =
   case IntMap.lookup (length args) funcHelpers of
     Just helper ->
       JsExpr $
-        JS.Call helper
+        call helper
           [ JS.Function Nothing args $
               codeToStmtList body
           ]
@@ -446,6 +453,11 @@ funcHelpers =
 -- These are separate statements rather than one `var a = .., b = ..;`:
 -- the chunk scanner (Generate.JavaScript.Scope) only counts a definition
 -- that starts its own line.
+--
+-- The wrapper is often unused, when every call goes to the bare function.
+-- Its F2..F9 call is marked `/* @__PURE__ */` so that a minifier can drop
+-- it then: F2 is declared inside the bundle, so flags like esbuild's
+-- `--pure:F2`, which only apply to global names, can't.
 
 
 generateTopLevel :: Mode.Mode -> Opt.Global -> Opt.Expr -> [JS.Stmt]
@@ -472,7 +484,7 @@ generateTopLevelFunction (Opt.Global home name) args body =
     direct = JsName.fromDirect home name
   in
   [ JS.Var direct (JS.Function Nothing args (codeToStmtList body))
-  , JS.Var (JsName.fromGlobal home name) (JS.Call (funcHelpers IntMap.! length args) [JS.Ref direct])
+  , JS.Var (JsName.fromGlobal home name) (JS.PureCall (funcHelpers IntMap.! length args) [JS.Ref direct])
   ]
 
 
@@ -518,28 +530,50 @@ generateCallHelp mode func args =
 
 -- A call to a global whose definition is known (see Mode.Callees) goes
 -- straight to the bare function when it has enough arguments; any extra
--- ones are applied to the result. A saturated constructor application is
--- the object itself. Anything else goes through A2..A9.
+-- ones are applied to the result. For a kernel function, and for a global
+-- whose value is an F2..F9 wrapper (an Html element function), the bare
+-- function is the `f` the wrapper keeps. A saturated constructor
+-- application is the object itself. Anything else goes through A2..A9.
 generateGlobalCall :: Mode.Mode -> ModuleName.Canonical -> N.Name -> [JS.Expr] -> JS.Expr
 generateGlobalCall mode home name args =
   case Mode.callee mode (Opt.Global home name) of
-    Just (Mode.Function arity) | length args >= arity ->
+    Just (Mode.Function (Opt.Global fnHome fnName) arity) | length args >= arity ->
       let
         direct =
-          if arity == 1 then JsName.fromGlobal home name else JsName.fromDirect home name
-
-        (now, later) = splitAt arity args
+          if arity == 1 then JsName.fromGlobal fnHome fnName else JsName.fromDirect fnHome fnName
       in
-      generateNormalCall (JS.Call (JS.Ref direct) now) later
+      callBare (JS.Ref direct) arity args
 
-    Just (Mode.Ctor index arity) | length args == arity ->
-      ctorObject (ctorTag mode home name index) args
+    Just (Mode.Kernel kernelHome kernelName arity) | length args >= arity ->
+      callBare (wrappedFunction (JS.Ref (JsName.fromKernel kernelHome kernelName))) arity args
 
-    Just (Mode.Tag arity) | length args == arity ->
-      ctorObject (JS.String (tagNameToBuilder home name)) args
+    Just (Mode.Wrapper (Opt.Global wrapperHome wrapperName) arity) | length args >= arity ->
+      callBare (wrappedFunction (JS.Ref (JsName.fromGlobal wrapperHome wrapperName))) arity args
+
+    Just (Mode.Ctor (Opt.Global ctorHome ctorName) index arity) | length args == arity ->
+      ctorObject (ctorTag mode ctorHome ctorName index) args
+
+    Just (Mode.Tag (Opt.Global tagHome tagName) arity) | length args == arity ->
+      ctorObject (JS.String (tagNameToBuilder tagHome tagName)) args
 
     _ ->
       generateNormalCall (JS.Ref (JsName.fromGlobal home name)) args
+
+
+-- Calls a bare function of this arity with the first arguments, and
+-- applies any others to its result.
+callBare :: JS.Expr -> Int -> [JS.Expr] -> JS.Expr
+callBare bare arity args =
+  let
+    (now, later) = splitAt arity args
+  in
+  generateNormalCall (JS.Call bare now) later
+
+
+-- The bare function an F2..F9 wrapper keeps in its `f` property.
+wrappedFunction :: JS.Expr -> JS.Expr
+wrappedFunction wrapper =
+  JS.Access wrapper (JsName.fromLocal [N.ascii|f|])
 
 
 generateNormalCall :: JS.Expr -> [JS.Expr] -> JS.Expr

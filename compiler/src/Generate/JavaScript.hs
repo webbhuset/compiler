@@ -523,7 +523,7 @@ addGlobalHelp mode graph global state =
     Opt.Manager effectsType ->
       generateManager mode graph global effectsType state
 
-    Opt.Kernel chunks deps ->
+    Opt.Kernel chunks _ deps ->
       if isDebugger global && not (Mode.isDebug mode) then
         state
       else

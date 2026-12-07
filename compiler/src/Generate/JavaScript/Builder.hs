@@ -5,6 +5,7 @@ module Generate.JavaScript.Builder
   , Expr(..), LValue(..)
   , Stmt(..), Case(..)
   , InfixOp(..), PrefixOp(..)
+  , pureAnnotation
   )
   where
 
@@ -57,6 +58,7 @@ data Expr
   | If Expr Expr Expr
   | Assign LValue Expr
   | Call Expr [Expr]
+  | PureCall Expr [Expr] -- a call minifiers may drop if its result is unused: /* @__PURE__ */ f(x)
   | Function (Maybe Name) [Name] [Stmt]
 
 
@@ -318,6 +320,13 @@ linesMap func xs =
   )
 
 
+-- What precedes a PureCall. Generate.SourceMap reads it back when it
+-- recognises an F2..F9 wrapper by its text.
+pureAnnotation :: BS.ByteString
+pureAnnotation =
+  "/* @__PURE__ */ "
+
+
 data Grouping = Atomic | Whatever
 
 
@@ -426,6 +435,14 @@ fromExpr level@(Level indent nextLevel@(Level deeperIndent _)) grouping expressi
           funcB <> "(\n" <> deeperIndent <> commaNewlineSep level argsB <> ")"
         else
           funcB <> "(" <> commaSep argsB <> ")"
+
+    -- In parentheses wherever it is the callee or object of something else,
+    -- so that the annotation can only be read as covering this one call.
+    PureCall function args ->
+      let
+        (callLines, callB) = fromExpr level Whatever (Call function args)
+      in
+      (callLines, parensFor grouping (B.byteString pureAnnotation <> callB))
 
     Function maybeName args stmts ->
       (,) Many $

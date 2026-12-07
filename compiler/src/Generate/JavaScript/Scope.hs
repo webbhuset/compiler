@@ -2,6 +2,7 @@
 module Generate.JavaScript.Scope
   ( topLevelNames
   , mentionedNames
+  , isIdentByte
   )
   where
 
